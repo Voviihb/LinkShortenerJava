@@ -104,3 +104,9 @@ Gson, JUnit и Checkstyle загружаются через Gradle.
 Отчёт тестов: `build/reports/tests/test/index.html`.
 Отчёты Checkstyle: `build/reports/checkstyle/main.html` и `build/reports/checkstyle/test.html`.
 Правила оформления находятся в `config/checkstyle/checkstyle.xml` и `.editorconfig`.
+
+## Автоматическая сборка
+
+Workflow `.github/workflows/ci-cd.yml` запускается при push в ветку, при открытии pull request и вручную через вкладку Actions.
+Он устанавливает JDK 21, восстанавливает кэш Gradle, выполняет сборку с прогоном тестов и Checkstyle.
+После успешной сборки артефакт `link-shortener` доступен для скачивания в разделе Artifacts в течение 7 дней.

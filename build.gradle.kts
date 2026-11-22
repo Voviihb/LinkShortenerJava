@@ -14,6 +14,14 @@ application {
     mainClass = "ru.linkshortener.Main"
 }
 
+distributions {
+    main {
+        contents {
+            from("application.properties")
+        }
+    }
+}
+
 repositories {
     mavenCentral()
 }

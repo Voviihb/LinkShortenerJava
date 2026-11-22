@@ -1,0 +1,31 @@
+name: Build, test and package
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Install Java 21 and restore Gradle cache
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Build, test and check style
+        run: ./gradlew --no-daemon build
+      - name: Upload application
+        uses: actions/upload-artifact@v7
+        with:
+          name: link-shortener
+          path: build/distributions/LinkShortenerJava-*.zip
+          if-no-files-found: error
+          retention-days: 7

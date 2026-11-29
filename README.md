@@ -107,6 +107,45 @@ Gson, JUnit и Checkstyle загружаются через Gradle.
 
 ## Автоматическая сборка
 
-Workflow `.github/workflows/ci-cd.yml` запускается при push в ветку, при открытии pull request и вручную через вкладку Actions.
-Он устанавливает JDK 21, восстанавливает кэш Gradle, выполняет сборку с прогоном тестов и Checkstyle.
-После успешной сборки артефакт `link-shortener` доступен для скачивания в разделе Artifacts в течение 7 дней.
+Workflow `.github/workflows/ci-cd.yml` запускается при push в `master`, открытии и обновлении pull request
+в `master`, а также вручную через вкладку Actions. Push в ветку открытого PR вызывает один запуск.
+
+Джоба `build` устанавливает JDK 21, восстанавливает кэш Gradle, выполняет сборку, тесты и Checkstyle.
+Артефакт `link-shortener` доступен в разделе Artifacts в течение 7 дней.
+
+После неё джоба `docker` собирает образ, проверяет создание ссылки и сохранение данных
+между запусками контейнера, затем публикует образ в GitHub Container Registry (GHCR).
+Условие `github.ref == 'refs/heads/master'` оставляет публикацию для push в `master`
+и ручного запуска из `master`.
+Вход в GHCR использует встроенный `GITHUB_TOKEN` с разрешением `packages: write`.
+Добавлять свой токен в Secrets не требуется.
+
+Команда `docker build --tag` присваивает образу имя
+`ghcr.io/voviihb/linkshortenerjava:sha-<полный хеш коммита>`, затем `docker push` публикует его.
+Тег связывает образ с исходным коммитом.
+
+## Docker
+
+Для сборки и запуска нужен Docker
+
+Dockerfile использует два этапа. Первый собирает приложение командой `./gradlew installDist` на JDK 21.
+Во второй копируются JARфайлы приложения и зависимостей, а также `application.properties`
+Приложение запускается на JRE 21 от пользователя `appuser` с правом записи в `/app/data`.
+Исходники и Gradle остаются на этапе сборки.
+
+Локальная сборка и запуск из корня проекта:
+
+```bash
+docker build -t link-shortener:local .
+docker run --rm -it -v link-shortener-data:/app/data link-shortener:local
+```
+
+Для скачивания опубликованного образа нужно выполнить из корня репозитория:
+
+```bash
+IMAGE=ghcr.io/voviihb/linkshortenerjava:sha-$(git rev-parse HEAD)
+docker pull --platform linux/amd64 "$IMAGE"
+docker run --rm -it --platform linux/amd64 -v link-shortener-data:/app/data "$IMAGE"
+```
+
+В контейнере браузер недоступен: при переходе приложение сообщает об этом и не увеличивает счётчик.

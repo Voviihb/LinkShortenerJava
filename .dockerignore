@@ -1,0 +1,16 @@
+.git
+.github
+.gradle
+.idea
+.vscode
+build
+out
+output
+data
+*.iml
+*.log
+*.hprof
+.DS_Store
+.env
+.env.*
+application-local.properties

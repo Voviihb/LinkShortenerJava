@@ -1,8 +1,10 @@
-name: Build, test and package
+name: Build, test and publish
 
 on:
   push:
+    branches: [master]
   pull_request:
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -29,3 +31,31 @@ jobs:
           path: build/distributions/LinkShortenerJava-*.zip
           if-no-files-found: error
           retention-days: 7
+
+  docker:
+    needs: build
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/voviihb/linkshortenerjava:sha-${{ github.sha }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Log in to GHCR
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+      - name: Build Docker image
+        run: docker build --platform linux/amd64 --tag "$IMAGE" .
+      - name: Check application in container
+        run: |
+          printf '1\nhttps://example.com/docker\n2\n0\n' | docker run --rm -i -v link-shortener-check:/app/data "$IMAGE"
+          printf '3\n0\n' | docker run --rm -i -v link-shortener-check:/app/data "$IMAGE" > container-output.txt
+          cat container-output.txt
+          grep -Fq 'https://example.com/docker' container-output.txt
+      - name: Publish Docker image
+        run: docker push "$IMAGE"

@@ -1,5 +1,5 @@
 all:
   hosts:
     link_shortener:
-      ansible_host: "{{ lookup('ansible.builtin.env', 'DEPLOY_HOST') }}"
-      ansible_user: "{{ lookup('ansible.builtin.env', 'DEPLOY_USER') }}"
+      ansible_host: "{{ lookup('ansible.builtin.env', 'DEPLOY_HOST') | trim }}"
+      ansible_user: "{{ lookup('ansible.builtin.env', 'DEPLOY_USER') | trim }}"

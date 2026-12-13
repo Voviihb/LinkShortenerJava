@@ -33,6 +33,10 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+configurations.runtimeClasspath {
+    resolutionStrategy.activateDependencyLocking()
+}
+
 tasks.test {
     useJUnitPlatform()
 }

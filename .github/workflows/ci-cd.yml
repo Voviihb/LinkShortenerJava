@@ -1,4 +1,4 @@
-name: Build, test and publish
+name: Build, test and deploy
 
 on:
   push:
@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install Java 21 and restore Gradle cache
         uses: actions/setup-java@v6
         with:
@@ -24,6 +26,15 @@ jobs:
           cache: gradle
       - name: Build, test and check style
         run: ./gradlew --no-daemon build
+      - name: Upload test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-tests
+          path: |
+            build/reports/tests/test/
+            build/test-results/test/
+          retention-days: 7
       - name: Upload application
         uses: actions/upload-artifact@v7
         with:
@@ -32,30 +43,122 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  docker:
-    needs: build
-    if: github.ref == 'refs/heads/master'
+  security:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout code and history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Create reports directory
+        run: mkdir -p build/reports/security
+      - name: Scan Java source with Semgrep
+        run: |
+          docker run --rm -v "$PWD:/project:ro" --entrypoint semgrep semgrep/semgrep:1.189.0 \
+            scan --config p/java --error --metrics off /project/src 2>&1 | tee build/reports/security/semgrep.txt
+      - name: Scan Gradle dependencies with Trivy
+        if: ${{ !cancelled() }}
+        run: |
+          docker run --rm -v "$PWD:/project:ro" ghcr.io/aquasecurity/trivy:0.77.0 \
+            fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 /project 2>&1 | tee build/reports/security/trivy.txt
+      - name: Scan Git history with Gitleaks
+        if: ${{ !cancelled() }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/project:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            git --redact=100 --no-banner /project 2>&1 | tee build/reports/security/gitleaks.txt
+      - name: Upload security reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: security-reports
+          path: build/reports/security/
+          retention-days: 7
+
+  docker:
+    needs: [build, security]
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
       packages: write
+    defaults:
+      run:
+        shell: bash
     env:
       IMAGE: ghcr.io/voviihb/linkshortenerjava:sha-${{ github.sha }}
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build Docker image
+        run: docker build --platform linux/arm64 --tag "$IMAGE" .
+      - name: Run E2E test
+        run: sh scripts/check-image.sh "$IMAGE" 2>&1 | tee e2e.txt
+      - name: Upload E2E result
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-test
+          path: e2e.txt
+          retention-days: 7
       - name: Log in to GHCR
+        if: github.ref == 'refs/heads/master'
         env:
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-      - name: Build Docker image
-        run: docker build --platform linux/amd64 --tag "$IMAGE" .
-      - name: Check application in container
-        run: |
-          printf '1\nhttps://example.com/docker\n2\n0\n' | docker run --rm -i -v link-shortener-check:/app/data "$IMAGE"
-          printf '3\n0\n' | docker run --rm -i -v link-shortener-check:/app/data "$IMAGE" > container-output.txt
-          cat container-output.txt
-          grep -Fq 'https://example.com/docker' container-output.txt
       - name: Publish Docker image
-        run: docker push "$IMAGE"
+        id: publish
+        if: github.ref == 'refs/heads/master'
+        run: |
+          docker push "$IMAGE" | tee push.log
+          digest=$(awk '/digest: sha256:/ {print $3}' push.log)
+          test -n "$digest"
+          echo "image=${IMAGE%:*}@$digest" >> "$GITHUB_OUTPUT"
+          printf '### Published image\n\n```bash\ndocker pull %s\ndocker run --rm -p 127.0.0.1:8080:8080 -v link-shortener-data:/app/data %s\n```\n' \
+            "$IMAGE" "$IMAGE" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: docker
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    concurrency: link-shortener-deploy
+    steps:
+      - name: Checkout deployment files
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Ansible
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible"
+          "$RUNNER_TEMP/ansible/bin/pip" install 'ansible-core>=2.19,<2.20'
+          "$RUNNER_TEMP/ansible/bin/ansible-galaxy" collection install -r ansible/requirements.yml
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          ping: ${{ secrets.DEPLOY_HOST }}
+      - name: Deploy and repeat to check idempotence
+        shell: bash
+        env:
+          APP_IMAGE: ${{ needs.docker.outputs.image }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/deploy-key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          export ANSIBLE_SSH_COMMON_ARGS="-o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes"
+          "$RUNNER_TEMP/ansible/bin/ansible-playbook" -i ansible/inventory.yml ansible/deploy.yml \
+            --private-key "$RUNNER_TEMP/deploy-key"
+          "$RUNNER_TEMP/ansible/bin/ansible-playbook" -i ansible/inventory.yml ansible/deploy.yml \
+            --private-key "$RUNNER_TEMP/deploy-key" | tee deploy-repeat.txt
+          grep -q 'changed=0 .*failed=0' deploy-repeat.txt

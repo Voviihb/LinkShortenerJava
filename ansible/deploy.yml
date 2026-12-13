@@ -1,0 +1,31 @@
+---
+- name: Deploy Link Shortener
+  hosts: link_shortener
+  become: true
+  vars:
+    app_image: "{{ lookup('ansible.builtin.env', 'APP_IMAGE', default=undef()) }}"
+  tasks:
+    - name: Create data volume
+      community.docker.docker_volume:
+        name: link-shortener-data
+
+    - name: Start application container
+      community.docker.docker_container:
+        name: link-shortener
+        image: "{{ app_image }}"
+        pull: missing
+        state: started
+        restart_policy: unless-stopped
+        published_ports:
+          - '127.0.0.1:8080:8080'
+        volumes:
+          - link-shortener-data:/app/data
+
+    - name: Check HTTP endpoint on the VM
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/health
+        return_content: true
+      register: health
+      until: health.status == 200 and health.content | trim == 'OK'
+      retries: 10
+      delay: 2

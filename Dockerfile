@@ -1,7 +1,7 @@
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /build
 
-COPY gradlew build.gradle.kts settings.gradle.kts gradle.properties ./
+COPY gradlew build.gradle.kts settings.gradle.kts gradle.properties gradle.lockfile ./
 COPY gradle ./gradle
 COPY src ./src
 COPY application.properties ./
@@ -17,4 +17,6 @@ RUN useradd --uid 10001 --user-group appuser \
     && chown appuser:appuser data
 USER appuser
 
+EXPOSE 8080
 ENTRYPOINT ["java", "-cp", "lib/*", "ru.linkshortener.Main"]
+CMD ["--http"]

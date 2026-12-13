@@ -25,15 +25,23 @@ public class Main {
     }
 
     public static void main(String[] args) {
+        boolean http = args.length == 1 && "--http".equals(args[0]);
         try {
             AppConfig config = AppConfig.load(Paths.get("application.properties"));
             LinkService service = new LinkService(config, new FileStorage(config.getDataFile()));
+            if (http) {
+                new LinkHttpServer(service).start();
+                return;
+            }
             try (Scanner scanner = new Scanner(System.in, "UTF-8")) {
                 Main app = new Main(service, scanner, System.out);
                 app.run();
             }
         } catch (IOException | IllegalArgumentException e) {
             System.err.println("Не удалось продолжить работу: " + e.getMessage());
+            if (http) {
+                System.exit(1);
+            }
         }
     }
 
